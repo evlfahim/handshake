@@ -28,7 +28,7 @@ TypeScript/Node (local daemon + WebSocket/TLS server), plain web/PWA phone clien
 Core logic lives in a framework-agnostic 'handshake-core' package (discovery, sync, transfer, command runner) with a clean API; the desktop tray app and phone client are thin shells over it. It can be wrapped as a plugin by importing handshake-core into any host (e.g. a desktop app, browser extension, or CLI) and registering the clipboard/command/transfer handlers.
 
 ## Steps
-- [ ] 1. Scaffold TypeScript monorepo (handshake-core, desktop daemon, phone PWA) with Vitest and a CI test command
+- [x] 1. Scaffold TypeScript monorepo (handshake-core, desktop daemon, phone PWA) with Vitest and a CI test command
 - [ ] 2. Implement LAN discovery (UDP broadcast + mDNS) and a pairing handshake that issues a short-lived session token
 - [ ] 3. Generate self-signed CA/certs on first run and wire TLS WebSocket transport; verify with a localhost connection test
 - [ ] 4. Build clipboard sync: watch local clipboard, broadcast to paired phone, apply remote clipboard with conflict resolution; test with a headless clipboard mock

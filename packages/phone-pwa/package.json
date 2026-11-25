@@ -1,0 +1,12 @@
+{
+  "name": "handshake-phone-pwa",
+  "version": "0.1.0",
+  "description": "Minimal phone PWA client for Handshake.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "node scripts/serve.mjs"
+  },
+  "license": "MIT"
+}

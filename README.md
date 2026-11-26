@@ -31,7 +31,8 @@ Options: `--data-dir` (default `~/.handshake`), `--port` (default 47822), `--hos
 On startup the daemon prints:
 - the CA cert path (`<data-dir>/certs/ca.pem`, mode 0600),
 - a short-lived session token + expiry,
-- a pairing URL (`wss://<host>:<port>/ws?token=...&issuedAt=...&expiresAt=...`).
+- a pairing URL (`wss://<host>:<port>/ws?token=...&issuedAt=...&expiresAt=...`),
+- a terminal QR code of that URL (scan with the phone PWA's "Scan QR" button).
 
 ### Phone PWA
 
@@ -40,7 +41,7 @@ npm run build -w handshake-phone-pwa
 node packages/phone-pwa/scripts/serve.mjs   # serves on http://localhost:8080
 ```
 
-Open the PWA on the phone (same LAN), enter the pairing URL / token + CA cert, and pair. The PWA provides clipboard view/paste, file send/receive (chunked, resumable), and allowlisted command triggers with confirmation gating.
+Open the PWA on the phone (same LAN), install the CA cert, then either scan the QR code shown by the desktop daemon ("Scan QR" button) or enter the pairing URL / token manually. The PWA provides clipboard view/paste, file send/receive (chunked, resumable), allowlisted command triggers with confirmation gating, a clipboard-history view (auto-expiring), and pairing revocation.
 
 ## Pairing flow
 
@@ -48,7 +49,7 @@ Open the PWA on the phone (same LAN), enter the pairing URL / token + CA cert, a
 2. The daemon issues a short-lived session token (default TTL 60s) and prints the pairing URL.
 3. Phone connects to `wss://<host>:<port>/ws` presenting the token; the server verifies the token (validity window + optional expected-token + revocation list) and the TLS handshake against the CA.
 4. On success the phone is paired and can sync clipboard, transfer files, and trigger allowlisted commands.
-5. Tokens expire; re-pair by restarting/refreshing the daemon token. Tokens can be revoked via `daemon.revokeToken(token)` (persisted to `<data-dir>/revoked.json`, audited).
+5. Tokens expire; re-pair by restarting/refreshing the daemon token. Tokens can be revoked via `daemon.revokeToken(token)` (persisted to `<data-dir>/revoked.json`, audited) or from the phone PWA's Privacy tab ("Revoke pairing").
 
 LAN discovery (UDP broadcast on port 47821 + mDNS `_handshake._tcp.local`) is available in handshake-core for auto-detecting same-network devices.
 
@@ -59,7 +60,8 @@ LAN discovery (UDP broadcast on port 47821 + mDNS `_handshake._tcp.local`) is av
 - **TLS everywhere**: self-signed CA generated locally; clients pin the CA cert.
 - **Allowlist + audit**: commands only run if present in the allowlist (`<data-dir>/allowlist.json`); every execution is appended to a JSONL audit log (`<data-dir>/audit.log`), pruned after 30 days by default.
 - **Clipboard auto-expiry**: clipboard history entries expire after 24h by default (`ClipboardHistory`).
-- **Revocation**: revoked tokens are rejected at the handshake and persisted.
+- **Revocation**: revoked tokens are rejected at the handshake and persisted; the phone PWA can revoke the current pairing from its Privacy tab.
+- **Clipboard history UI**: the phone PWA's Privacy tab lists recent clipboard entries (auto-expiring) fetched from the daemon.
 - **Local-only data**: certs, tokens, history, allowlist, audit log all live under the data dir.
 
 ## Plugin wrapping (handshake-core)
@@ -100,4 +102,4 @@ Key exports: `startHandshakeServer`, `connectHandshakeClient`, `createSessionTok
 
 ## Status
 
-Steps 1-10 complete (scaffold, discovery/pairing, TLS, clipboard sync, file transfer, command runner, phone PWA, desktop daemon, privacy controls, e2e LAN test). Step 11 (this README) complete.
+Steps 1-15 complete (scaffold, discovery/pairing, TLS, clipboard sync, file transfer, command runner, phone PWA, desktop daemon, privacy controls, e2e LAN test). Step 11 (this README) complete.

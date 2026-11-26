@@ -42,4 +42,4 @@ Core logic lives in a framework-agnostic 'handshake-core' package (discovery, sy
 - [x] 12. Sanitize file paths in transfer (reject/normalize meta.fileName and download paths, confine to transferDir) and add regression tests for ../ traversal
 - [x] 13. Fix phone PWA serving: serve dist/ correctly or fix index.html asset paths so the app loads
 - [x] 14. Print actual LAN host/IP in the pairing URL and fix the --host log line
-- [ ] 15. Add QR pairing and clipboard-history/revocation UI (or drop those claims from the plan/README)
+- [x] 15. Add QR pairing and clipboard-history/revocation UI (or drop those claims from the plan/README)

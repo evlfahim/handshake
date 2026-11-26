@@ -2,6 +2,9 @@
  * Talks to the desktop daemon over a TLS WebSocket (wss://) using a session
  * token issued during pairing. All data stays on the LAN. */
 
+import jsQRModule from 'jsqr';
+const jsQR = (jsQRModule as any).default ?? jsQRModule;
+
 export const PWA_VERSION = '0.1.0';
 
 const CLIPBOARD_MAGIC = 'HANDSHAKE-CLIPBOARD';
@@ -35,7 +38,8 @@ const state = {
   commands: loadCommands(),
   transfers: new Map<string, TransferState>(),
   log: [] as string[],
-  tab: 'pair' as 'pair' | 'clipboard' | 'files' | 'commands'
+  tab: 'pair' as 'pair' | 'clipboard' | 'files' | 'commands' | 'privacy',
+  history: [] as Array<{ id: string; text?: string; imageBase64?: string; mimeType?: string; timestamp: number; origin: 'local' | 'remote' }>
 };
 
 function loadSession(): Session | null {
@@ -77,16 +81,99 @@ function render() {
     if (state.tab === 'clipboard') body.appendChild(renderClipboard());
     else if (state.tab === 'files') body.appendChild(renderFiles());
     else if (state.tab === 'commands') body.appendChild(renderCommands());
+    else if (state.tab === 'privacy') body.appendChild(renderPrivacy());
     shell.appendChild(body);
   }
   app.appendChild(shell);
   if (state.session) app.appendChild(renderTabBar());
 }
 
+function renderPrivacy(): HTMLElement {
+  const wrap = el('div');
+  wrap.appendChild(el('h2', undefined, 'Privacy'));
+  wrap.appendChild(el('p', 'muted', 'Clipboard history (auto-expires) and pairing revocation.'));
+
+  const histCard = el('div', 'card');
+  const refresh = el('button', 'btn secondary', 'Refresh history') as HTMLButtonElement;
+  refresh.addEventListener('click', () => send({ magic: 'HANDSHAKE-PRIVACY', type: 'history' }));
+  histCard.appendChild(refresh);
+  wrap.appendChild(histCard);
+
+  if (state.history.length === 0) wrap.appendChild(el('div', 'empty', 'No history yet.'));
+  for (const h of state.history.slice().reverse()) {
+    const c = el('div', 'card');
+    c.appendChild(el('div', 'muted', `${h.origin} · ${new Date(h.timestamp).toLocaleString()}`));
+    if (h.text) c.appendChild(el('div', 'clip-text', h.text.slice(0, 500)));
+    else if (h.imageBase64) c.appendChild(el('div', 'muted', '(image)'));
+    wrap.appendChild(c);
+  }
+
+  wrap.appendChild(el('h2', undefined, 'Revoke pairing'));
+  const revokeCard = el('div', 'card');
+  revokeCard.appendChild(el('p', 'muted', 'Revokes this session token on the laptop and disconnects.'));
+  const revokeBtn = el('button', 'btn danger', 'Revoke pairing') as HTMLButtonElement;
+  revokeBtn.addEventListener('click', () => {
+    if (!confirm('Revoke this pairing? The laptop will no longer accept this phone.')) return;
+    send({ magic: 'HANDSHAKE-PRIVACY', type: 'revoke' });
+  });
+  revokeCard.appendChild(revokeBtn);
+  wrap.appendChild(revokeCard);
+  return wrap;
+}
+
 function renderPairScreen(): HTMLElement {
   const wrap = el('div');
   wrap.appendChild(el('h2', undefined, 'Pair with your laptop'));
-  wrap.appendChild(el('p', 'muted', 'Enter the host address and the session token shown by the Handshake desktop app.'));
+  wrap.appendChild(el('p', 'muted', 'Scan the QR code shown by the Handshake desktop app, or enter the host and token manually.'));
+
+  const scanCard = el('div', 'card');
+  const video = el('video') as HTMLVideoElement;
+  video.setAttribute('playsinline', 'true');
+  video.style.width = '100%';
+  video.style.borderRadius = '8px';
+  const canvas = el('canvas') as HTMLCanvasElement;
+  const scanBtn = el('button', 'btn', 'Scan QR') as HTMLButtonElement;
+  const scanErr = el('div', 'error');
+  let stream: MediaStream | null = null;
+  let scanning = false;
+  const stopScan = () => { scanning = false; if (stream) { for (const t of stream.getTracks()) t.stop(); stream = null; } };
+  scanBtn.addEventListener('click', async () => {
+    if (scanning) { stopScan(); scanBtn.textContent = 'Scan QR'; return; }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      video.srcObject = stream;
+      await video.play();
+      scanning = true;
+      scanBtn.textContent = 'Stop scan';
+      scanErr.textContent = '';
+      const ctx = canvas.getContext('2d')!;
+      const tick = () => {
+        if (!scanning) return;
+        if (video.videoWidth && video.videoHeight) {
+          canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+          ctx.drawImage(video, 0, 0);
+          const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const code = jsQR(img.data, img.width, img.height);
+          if (code?.data) {
+            stopScan();
+            scanBtn.textContent = 'Scan QR';
+            applyPairingUrl(code.data);
+            return;
+          }
+        }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    } catch (e) {
+      scanErr.textContent = `Camera unavailable: ${e}`;
+      stopScan();
+      scanBtn.textContent = 'Scan QR';
+    }
+  });
+  scanCard.appendChild(video); scanCard.appendChild(scanBtn); scanCard.appendChild(scanErr);
+  wrap.appendChild(scanCard);
+
+  wrap.appendChild(el('h2', undefined, 'Manual pairing'));
   const host = el('input') as HTMLInputElement;
   host.placeholder = 'host:port  (e.g. 192.168.1.10:47822)';
   host.value = state.session?.url ? new URL(state.session.url).host : '';
@@ -117,6 +204,18 @@ function renderPairScreen(): HTMLElement {
   return wrap;
 }
 
+function applyPairingUrl(raw: string) {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'wss:' && url.protocol !== 'ws:') { log('QR is not a wss:// URL'); return; }
+    const token = url.searchParams.get('token');
+    const issuedAt = Number(url.searchParams.get('issuedAt') ?? Date.now());
+    const expiresAt = Number(url.searchParams.get('expiresAt') ?? (Date.now() + 60_000));
+    if (!token) { log('QR missing token'); return; }
+    connect({ url: `${url.protocol}//${url.host}/ws`, token, issuedAt, expiresAt });
+  } catch (e) { log(`QR parse failed: ${e}`); }
+}
+
 function renderTabs(): HTMLElement {
   const wrap = el('div');
   const row = el('div', 'row');
@@ -129,7 +228,7 @@ function renderTabs(): HTMLElement {
 
 function renderTabBar(): HTMLElement {
   const bar = el('nav', 'tabs');
-  const tabs: Array<[typeof state.tab, string]> = [['clipboard', 'Clipboard'], ['files', 'Files'], ['commands', 'Commands']];
+  const tabs: Array<[typeof state.tab, string]> = [['clipboard', 'Clipboard'], ['files', 'Files'], ['commands', 'Commands'], ['privacy', 'Privacy']];
   for (const [id, label] of tabs) {
     const b = el('button', state.tab === id ? 'active' : undefined, label) as HTMLButtonElement;
     b.addEventListener('click', () => { state.tab = id; render(); });
@@ -398,6 +497,12 @@ function handleMessage(raw: string) {
       render();
       return;
     }
+    return;
+  }
+  if (obj?.magic === 'HANDSHAKE-PRIVACY') {
+    if (obj.type === 'history' && Array.isArray(obj.entries)) { state.history = obj.entries; log('history loaded'); }
+    if (obj.type === 'revoked') { log('pairing revoked'); disconnect(); return; }
+    render();
     return;
   }
   if (obj?.magic === COMMAND_MAGIC && obj.type === 'result') {

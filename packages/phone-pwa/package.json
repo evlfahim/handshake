@@ -8,5 +8,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev": "node scripts/serve.mjs"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "jsqr": "^1.4.0"
+  }
 }

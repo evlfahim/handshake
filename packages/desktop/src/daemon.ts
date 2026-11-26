@@ -142,6 +142,17 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
       return;
     }
 
+    if (obj.magic === 'HANDSHAKE-PRIVACY') {
+      if (obj.type === 'history') {
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ magic: 'HANDSHAKE-PRIVACY', type: 'history', entries: history.list() }));
+      } else if (obj.type === 'revoke') {
+        await revokeToken(token.token);
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ magic: 'HANDSHAKE-PRIVACY', type: 'revoked' }));
+        setTimeout(() => { try { ws.close(); } catch { /* ignore */ } }, 100);
+      }
+      return;
+    }
+
     if (obj.magic === 'HANDSHAKE-TRANSFER') {
       const msg = decodeTransferMessage(raw);
       if (!msg) return;

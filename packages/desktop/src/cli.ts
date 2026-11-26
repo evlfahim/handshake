@@ -4,6 +4,7 @@ import { startDaemon } from './daemon.js';
 import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
+import qrcode from 'qrcode-terminal';
 
 function arg(name: string, fallback?: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -36,7 +37,10 @@ async function main() {
   console.log(`CA cert (install on phone): ${join(dataDir, 'certs', 'ca.pem')}`);
   console.log(`session token: ${daemon.token.token}`);
   console.log(`issuedAt: ${daemon.token.issuedAt}  expiresAt: ${daemon.token.expiresAt}`);
-  console.log(`pairing URL: wss://${displayHost}:${daemon.port}/ws?token=${daemon.token.token}&issuedAt=${daemon.token.issuedAt}&expiresAt=${daemon.token.expiresAt}`);
+  const pairingUrl = `wss://${displayHost}:${daemon.port}/ws?token=${daemon.token.token}&issuedAt=${daemon.token.issuedAt}&expiresAt=${daemon.token.expiresAt}`;
+  console.log(`pairing URL: ${pairingUrl}`);
+  console.log('scan with the Handshake phone app:');
+  qrcode.generate(pairingUrl, { small: true });
   console.log('Press Ctrl+C to stop.');
 
   if (once) {

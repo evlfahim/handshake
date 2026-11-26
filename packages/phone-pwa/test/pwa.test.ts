@@ -7,7 +7,7 @@ const root = join(__dirname, '..');
 describe('phone PWA shell', () => {
   it('index.html loads the compiled app module', () => {
     const html = readFileSync(join(root, 'public/index.html'), 'utf8');
-    expect(html).toContain('./dist/app.js');
+    expect(html).toContain('./app.js');
     expect(html).toContain('id="app"');
   });
   it('styles.css exists and is non-empty', () => {

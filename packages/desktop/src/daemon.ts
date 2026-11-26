@@ -26,6 +26,7 @@ import {
 import type { WebSocket } from 'ws';
 import { FileClipboardSource } from './clipboard-source.js';
 import { randomBytes } from 'node:crypto';
+import { networkInterfaces } from 'node:os';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
@@ -98,10 +99,17 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
 
   const transfers = new Map<string, PendingTransfer>();
 
+  const lanAltNames = ['localhost', '127.0.0.1'];
+  for (const ifaces of Object.values(networkInterfaces())) {
+    for (const i of ifaces ?? []) {
+      if (i.family === 'IPv4' && !i.internal) lanAltNames.push(i.address);
+    }
+  }
   const server = await startHandshakeServer({
     certDir: join(dataDir, 'certs'),
     port: opts.port ?? 47822,
     host: opts.host ?? '0.0.0.0',
+    altNames: lanAltNames,
     expectedToken: token.token,
     isRevoked: (t) => revocations.isRevoked(t),
     onConnection: (ws) => {

@@ -4,12 +4,23 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../public', import.meta.url));
-const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json' };
+const dist = fileURLToPath(new URL('../dist', import.meta.url));
+const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+
 createServer(async (req, res) => {
   try {
-    let p = normalize(join(root, req.url === '/' ? 'index.html' : req.url.split('?')[0]));
+    const urlPath = req.url === '/' ? 'index.html' : req.url.split('?')[0];
+    let p = normalize(join(root, urlPath));
     if (!p.startsWith(root)) { res.writeHead(403); res.end(); return; }
-    const body = await readFile(p);
+    let body;
+    try {
+      body = await readFile(p);
+    } catch {
+      // fall back to dist/ (compiled app.js)
+      p = normalize(join(dist, urlPath.replace(/^\.\//, '')));
+      if (!p.startsWith(dist)) { res.writeHead(403); res.end(); return; }
+      body = await readFile(p);
+    }
     res.writeHead(200, { 'content-type': types[extname(p)] ?? 'application/octet-stream' });
     res.end(body);
   } catch {

@@ -8,3 +8,4 @@ export * from './tls.js';
 export * from './server.js';
 export * from './client.js';
 export * from './clipboard-sync.js';
+export * from './privacy.js';

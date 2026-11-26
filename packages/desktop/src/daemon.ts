@@ -12,6 +12,11 @@ import {
   TransferReceiver,
   buildResumeMessage,
   createSessionToken,
+  ClipboardHistory,
+  RevocationList,
+  pruneAuditLog,
+  auditPrivacyEvent,
+  assertLocalHost,
   type SessionToken,
   type ClipboardPayload,
   type CommandSpec,
@@ -33,6 +38,8 @@ export interface DaemonOptions {
   transferDir?: string;
   allowlistPath?: string;
   auditLogPath?: string;
+  historyMaxAgeMs?: number;
+  auditMaxAgeMs?: number;
   onLog?: (msg: string) => void;
 }
 
@@ -40,6 +47,9 @@ export interface Daemon {
   port: number;
   certs: { caCert: string };
   token: SessionToken;
+  history: ClipboardHistory;
+  revocations: RevocationList;
+  revokeToken: (token: string) => Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -58,6 +68,12 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   const auditLogPath = opts.auditLogPath ?? join(dataDir, 'audit.log');
   await mkdir(dataDir, { recursive: true });
   await mkdir(transferDir, { recursive: true });
+  assertLocalHost(opts.host ?? '0.0.0.0');
+
+  const history = new ClipboardHistory(opts.historyMaxAgeMs ?? 24 * 60 * 60 * 1000);
+  const revocations = new RevocationList(join(dataDir, 'revoked.json'));
+  await revocations.load();
+  await pruneAuditLog(auditLogPath, opts.auditMaxAgeMs ?? 30 * 24 * 60 * 60 * 1000);
 
   const token = createSessionToken(5 * 60_000);
   const clipboardSource = new FileClipboardSource(join(dataDir, 'clipboard.json'));
@@ -73,8 +89,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     source: clipboardSource,
     broadcast: (payload) => broadcast(encodeClipboardMessage(payload)),
     pollIntervalMs: opts.pollIntervalMs ?? 500,
-    onLocalChanged: (p) => log(`clipboard changed (${p.text ? p.text.length + ' chars' : 'image'})`),
-    onRemoteApplied: (p) => log(`clipboard applied from phone (${p.text ? p.text.length + ' chars' : 'image'})`)
+    onLocalChanged: (p) => { history.add(p); log(`clipboard changed (${p.text ? p.text.length + ' chars' : 'image'})`); },
+    onRemoteApplied: (p) => { history.add(p); log(`clipboard applied from phone (${p.text ? p.text.length + ' chars' : 'image'})`); }
   });
 
   let allowlist = await loadAllowlist(allowlistPath);
@@ -87,6 +103,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     port: opts.port ?? 47822,
     host: opts.host ?? '0.0.0.0',
     expectedToken: token.token,
+    isRevoked: (t) => revocations.isRevoked(t),
     onConnection: (ws) => {
       clients.add(ws);
       log('phone connected');
@@ -186,10 +203,19 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     }
   }
 
+  const revokeToken = async (t: string) => {
+    await revocations.revoke(t);
+    await auditPrivacyEvent(auditLogPath, 'pairing-revoked', t.slice(0, 8));
+    log('pairing revoked');
+  };
+
   return {
     port: server.port,
     certs: server.certs,
     token,
+    history,
+    revocations,
+    revokeToken,
     close: async () => {
       clipboardSync.stop();
       await server.close();

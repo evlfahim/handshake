@@ -1,0 +1,198 @@
+import {
+  startHandshakeServer,
+  ClipboardSync,
+  CommandRunner,
+  loadAllowlist,
+  encodeClipboardMessage,
+  encodeCommandResult,
+  decodeCommandRequest,
+  decodeTransferMessage,
+  encodeTransferMessage,
+  TransferSender,
+  TransferReceiver,
+  buildResumeMessage,
+  createSessionToken,
+  type SessionToken,
+  type ClipboardPayload,
+  type CommandSpec,
+  type TransferMeta,
+  type TransferChunkMessage
+} from 'handshake-core';
+import type { WebSocket } from 'ws';
+import { FileClipboardSource } from './clipboard-source.js';
+import { randomBytes } from 'node:crypto';
+import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+
+export interface DaemonOptions {
+  dataDir: string;
+  port?: number;
+  host?: string;
+  deviceName?: string;
+  pollIntervalMs?: number;
+  transferDir?: string;
+  allowlistPath?: string;
+  auditLogPath?: string;
+  onLog?: (msg: string) => void;
+}
+
+export interface Daemon {
+  port: number;
+  certs: { caCert: string };
+  token: SessionToken;
+  close: () => Promise<void>;
+}
+
+interface PendingTransfer {
+  receiver: TransferReceiver | null;
+  sender: TransferSender | null;
+  direction: 'upload' | 'download';
+  filePath: string;
+}
+
+export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
+  const log = opts.onLog ?? (() => {});
+  const dataDir = opts.dataDir;
+  const transferDir = opts.transferDir ?? join(dataDir, 'transfers');
+  const allowlistPath = opts.allowlistPath ?? join(dataDir, 'allowlist.json');
+  const auditLogPath = opts.auditLogPath ?? join(dataDir, 'audit.log');
+  await mkdir(dataDir, { recursive: true });
+  await mkdir(transferDir, { recursive: true });
+
+  const token = createSessionToken(5 * 60_000);
+  const clipboardSource = new FileClipboardSource(join(dataDir, 'clipboard.json'));
+  const clients = new Set<WebSocket>();
+
+  const broadcast = (msg: string) => {
+    for (const ws of clients) {
+      if (ws.readyState === ws.OPEN) ws.send(msg);
+    }
+  };
+
+  const clipboardSync = new ClipboardSync({
+    source: clipboardSource,
+    broadcast: (payload) => broadcast(encodeClipboardMessage(payload)),
+    pollIntervalMs: opts.pollIntervalMs ?? 500,
+    onLocalChanged: (p) => log(`clipboard changed (${p.text ? p.text.length + ' chars' : 'image'})`),
+    onRemoteApplied: (p) => log(`clipboard applied from phone (${p.text ? p.text.length + ' chars' : 'image'})`)
+  });
+
+  let allowlist = await loadAllowlist(allowlistPath);
+  const runner = new CommandRunner({ allowlist, auditLogPath });
+
+  const transfers = new Map<string, PendingTransfer>();
+
+  const server = await startHandshakeServer({
+    certDir: join(dataDir, 'certs'),
+    port: opts.port ?? 47822,
+    host: opts.host ?? '0.0.0.0',
+    expectedToken: token.token,
+    onConnection: (ws) => {
+      clients.add(ws);
+      log('phone connected');
+      ws.on('message', (raw) => void handleMessage(ws, raw.toString()));
+      ws.on('close', () => { clients.delete(ws); log('phone disconnected'); });
+      ws.on('error', () => { clients.delete(ws); });
+    }
+  });
+
+  clipboardSync.start();
+
+  async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
+    let obj: any;
+    try { obj = JSON.parse(raw); } catch { return; }
+    if (!obj || typeof obj !== 'object') return;
+
+    if (obj.magic === 'HANDSHAKE-CLIPBOARD') {
+      await clipboardSync.handleMessage(raw);
+      return;
+    }
+
+    if (obj.magic === 'HANDSHAKE-COMMAND' && obj.type === 'request') {
+      const req = decodeCommandRequest(raw);
+      if (!req) return;
+      const result = await runner.request(req.id, req.confirmed, req.requestId);
+      if (ws.readyState === ws.OPEN) ws.send(encodeCommandResult(result));
+      return;
+    }
+
+    if (obj.magic === 'HANDSHAKE-TRANSFER') {
+      const msg = decodeTransferMessage(raw);
+      if (!msg) return;
+      await handleTransfer(ws, msg);
+      return;
+    }
+  }
+
+  async function handleTransfer(ws: WebSocket, msg: TransferChunkMessage): Promise<void> {
+    if (msg.type === 'offer' && msg.meta) {
+      const meta = msg.meta as TransferMeta;
+      if (meta.direction === 'upload') {
+        // phone → laptop: receive chunks
+        const receiver = new TransferReceiver(meta);
+        const filePath = join(transferDir, meta.fileName);
+        transfers.set(meta.transferId, { receiver, sender: null, direction: 'upload', filePath });
+        log(`incoming file: ${meta.fileName} (${meta.size} bytes)`);
+        if (ws.readyState === ws.OPEN) ws.send(encodeTransferMessage({ magic: 'HANDSHAKE-TRANSFER', type: 'resume', transferId: meta.transferId, received: [] }));
+      } else {
+        // laptop → phone: send chunks
+        const filePath = join(transferDir, meta.fileName);
+        try {
+          const sender = await TransferSender.fromFile(filePath, 'download');
+          transfers.set(meta.transferId, { receiver: null, sender, direction: 'download', filePath });
+          if (ws.readyState === ws.OPEN) ws.send(encodeTransferMessage({ magic: 'HANDSHAKE-TRANSFER', type: 'offer', transferId: meta.transferId, meta: sender.meta }));
+        } catch (err) {
+          log(`download failed: ${err}`);
+        }
+      }
+      return;
+    }
+
+    if (msg.type === 'resume') {
+      const pending = transfers.get(msg.transferId);
+      if (!pending) return;
+      if (pending.direction === 'download' && pending.sender) {
+        const skip = new Set(msg.received ?? []);
+        for (const chunk of pending.sender.chunks(skip)) {
+          if (ws.readyState !== ws.OPEN) return;
+          ws.send(encodeTransferMessage({ magic: 'HANDSHAKE-TRANSFER', type: 'chunk', transferId: msg.transferId, index: chunk.index, dataBase64: chunk.dataBase64 }));
+        }
+        if (ws.readyState === ws.OPEN) ws.send(encodeTransferMessage({ magic: 'HANDSHAKE-TRANSFER', type: 'complete', transferId: msg.transferId }));
+      }
+      return;
+    }
+
+    if (msg.type === 'chunk' && msg.transferId && typeof msg.index === 'number' && msg.dataBase64) {
+      const pending = transfers.get(msg.transferId);
+      if (!pending || pending.direction !== 'upload' || !pending.receiver) return;
+      const ok = pending.receiver.addChunk(msg.index, msg.dataBase64);
+      if (ws.readyState === ws.OPEN) ws.send(encodeTransferMessage({ magic: 'HANDSHAKE-TRANSFER', type: 'ack', transferId: msg.transferId, index: msg.index }));
+      if (pending.receiver.isComplete) {
+        try {
+          await pending.receiver.writeTo(pending.filePath);
+          log(`received file: ${pending.filePath}`);
+          if (ws.readyState === ws.OPEN) ws.send(encodeTransferMessage({ magic: 'HANDSHAKE-TRANSFER', type: 'complete', transferId: msg.transferId }));
+        } catch (err) {
+          log(`transfer failed: ${err}`);
+        }
+        transfers.delete(msg.transferId);
+      }
+      return;
+    }
+
+    if (msg.type === 'complete') {
+      transfers.delete(msg.transferId);
+      return;
+    }
+  }
+
+  return {
+    port: server.port,
+    certs: server.certs,
+    token,
+    close: async () => {
+      clipboardSync.stop();
+      await server.close();
+    }
+  };
+}

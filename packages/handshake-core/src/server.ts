@@ -11,6 +11,8 @@ export interface HandshakeServerOptions {
   altNames?: string[];
   onConnection?: (ws: WebSocket, token: SessionToken) => void;
   onClose?: (ws: WebSocket) => void;
+  /** If set, only connections presenting this exact token are accepted. */
+  expectedToken?: string;
 }
 
 export interface HandshakeServer {
@@ -38,6 +40,7 @@ export function startHandshakeServer(opts: HandshakeServerOptions): Promise<Hand
         const expiresAt = Number(url.searchParams.get('expiresAt') ?? 0);
         const token: SessionToken = { token: tokenStr ?? '', issuedAt, expiresAt };
         if (!tokenStr || tokenStr.length < 20 || !isTokenValid(token)) return done(false, 401, 'unauthorized');
+        if (opts.expectedToken && tokenStr !== opts.expectedToken) return done(false, 401, 'unauthorized');
         done(true);
       } catch {
         done(false, 401, 'unauthorized');

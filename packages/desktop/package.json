@@ -3,11 +3,14 @@
   "version": "0.1.0",
   "description": "Desktop daemon/tray shell for Handshake.",
   "type": "module",
-  "bin": { "handshake": "./dist/cli.js" },
+  "bin": {
+    "handshake": "./dist/cli.js"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "start": "node dist/cli.js"
+    "start": "node dist/cli.js",
+    "test": "vitest run"
   },
   "dependencies": {
     "handshake-core": "*"

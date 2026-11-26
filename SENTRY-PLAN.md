@@ -37,5 +37,5 @@ Core logic lives in a framework-agnostic 'handshake-core' package (discovery, sy
 - [x] 7. Build phone PWA client: pairing screen, clipboard view/paste, file send/receive, command triggers
 - [x] 8. Build desktop tray/daemon shell wrapping handshake-core; verify idle memory stays under ~10MB
 - [x] 9. Add privacy controls: no-cloud enforcement, clipboard history auto-expiry, command audit log, pairing revocation
-- [ ] 10. End-to-end test on real LAN (laptop + phone): pair, sync clipboard, transfer file, run allowlisted command
+- [x] 10. End-to-end test on real LAN (laptop + phone): pair, sync clipboard, transfer file, run allowlisted command
 - [ ] 11. Write README with run instructions, pairing flow, privacy guarantees, and plugin-wrapping guide (import handshake-core, register handlers)

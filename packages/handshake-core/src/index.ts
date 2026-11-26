@@ -7,3 +7,4 @@ export * from './transfer.js';
 export * from './tls.js';
 export * from './server.js';
 export * from './client.js';
+export * from './clipboard-sync.js';

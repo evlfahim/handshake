@@ -1,20 +1,38 @@
 # Handshake
 
-Zero-config, privacy-first local Wi-Fi bridge: clipboard sync, allowlisted quick commands, and file transfer between laptop and phone. No accounts, no cloud, no telemetry.
+A zero-config, privacy-first local Wi-Fi bridge that syncs clipboard, runs allowlisted quick commands, and transfers files between laptop and phone — no accounts, no cloud, no telemetry.
 
-## Layout
+> Screenshots: none yet — the phone PWA and desktop daemon are CLI/PWA-first. Drop images into `docs/screenshots/` and reference them here.
 
-- `packages/handshake-core` — framework-agnostic core (discovery, tokens, TLS, clipboard, commands, transfer, privacy). Import it to wrap Handshake as a plugin.
-- `packages/desktop` — desktop daemon shell (thin wrapper over handshake-core).
-- `packages/phone-pwa` — minimal phone PWA client (pairing, clipboard, files, commands).
+## Why Handshake?
 
-## Develop
+| Tool | What it does | Where Handshake wins |
+| --- | --- | --- |
+| AirDropPlus | File/clipboard sharing | No Apple Shortcuts dependency; works across Windows/macOS/Linux and Android/iOS |
+| Clipsync / WindSend | Clipboard or file sync | Adds allowlisted quick-command execution and a lighter footprint |
+| WindSend | File transfer | Zero-config QR/LAN pairing instead of manual secret-key entry |
+| SyncBeam / Clipy | Clipboard sync | Single local-first design with no cloud mode to accidentally enable |
+| Heavy remote-desktop suites | Screen mirroring | Focused and lightweight — no screen-mirroring overhead |
+
+## Features
+
+- Zero-config LAN discovery (UDP broadcast + mDNS) and QR/short-code pairing
+- Bidirectional clipboard sync (text + images) with conflict resolution
+- Quick command execution: allowlisted, user-defined commands triggered from the phone, with confirmation and audit log
+- File/folder transfer with chunked progress and resume
+- TLS-encrypted local transport (self-signed CA generated on first run) — no external servers
+- Privacy-first: no accounts, no telemetry, no cloud fallback; all data stays on the LAN
+- Lightweight daemon + minimal phone PWA (pairing, clipboard, files, commands, privacy tab)
+- Clipboard history with auto-expiry, command audit log, pairing revocation
+
+## Install
+
+Requires Node.js >= 20.
 
 ```sh
+git clone <repo-url> && cd handshake
 npm install
-npm run ci        # typecheck + tests + build
-npm test          # vitest
-npm run build     # build all workspaces
+npm run build
 ```
 
 ## Run
@@ -22,17 +40,12 @@ npm run build     # build all workspaces
 ### Desktop daemon
 
 ```sh
-npm run build
 node packages/desktop/dist/cli.js --data-dir ~/.handshake --port 47822
 ```
 
 Options: `--data-dir` (default `~/.handshake`), `--port` (default 47822), `--host` (default 0.0.0.0, LAN only), `--name` (device name), `--once` (start then exit).
 
-On startup the daemon prints:
-- the CA cert path (`<data-dir>/certs/ca.pem`, mode 0600),
-- a short-lived session token + expiry,
-- a pairing URL (`wss://<host>:<port>/ws?token=...&issuedAt=...&expiresAt=...`),
-- a terminal QR code of that URL (scan with the phone PWA's "Scan QR" button).
+On startup the daemon prints the CA cert path, a short-lived session token + expiry, a pairing URL (`wss://<lan-ip>:<port>/ws?token=...`), and a terminal QR code of that URL.
 
 ### Phone PWA
 
@@ -41,32 +54,18 @@ npm run build -w handshake-phone-pwa
 node packages/phone-pwa/scripts/serve.mjs   # serves on http://localhost:8080
 ```
 
-Open the PWA on the phone (same LAN), install the CA cert, then either scan the QR code shown by the desktop daemon ("Scan QR" button) or enter the pairing URL / token manually. The PWA provides clipboard view/paste, file send/receive (chunked, resumable), allowlisted command triggers with confirmation gating, a clipboard-history view (auto-expiring), and pairing revocation.
+Open the PWA on the phone (same LAN), install the CA cert, then scan the QR code ("Scan QR" button) or enter the pairing URL / token manually. The PWA provides clipboard view/paste, file send/receive (chunked, resumable), allowlisted command triggers with confirmation gating, a clipboard-history view (auto-expiring), and pairing revocation.
 
-## Pairing flow
+## Tests
 
-1. Desktop daemon starts and generates a self-signed CA + server cert on first run (stored under `<data-dir>/certs`, mode 0600).
-2. The daemon issues a short-lived session token (default TTL 60s) and prints the pairing URL.
-3. Phone connects to `wss://<host>:<port>/ws` presenting the token; the server verifies the token (validity window + optional expected-token + revocation list) and the TLS handshake against the CA.
-4. On success the phone is paired and can sync clipboard, transfer files, and trigger allowlisted commands.
-5. Tokens expire; re-pair by restarting/refreshing the daemon token. Tokens can be revoked via `daemon.revokeToken(token)` (persisted to `<data-dir>/revoked.json`, audited) or from the phone PWA's Privacy tab ("Revoke pairing").
-
-LAN discovery (UDP broadcast on port 47821 + mDNS `_handshake._tcp.local`) is available in handshake-core for auto-detecting same-network devices.
-
-## Privacy guarantees
-
-- **No cloud**: the server refuses to bind to non-local hosts (`assertLocalHost`); all traffic stays on the LAN.
-- **No accounts / telemetry**: nothing leaves the device; no external services are contacted.
-- **TLS everywhere**: self-signed CA generated locally; clients pin the CA cert.
-- **Allowlist + audit**: commands only run if present in the allowlist (`<data-dir>/allowlist.json`); every execution is appended to a JSONL audit log (`<data-dir>/audit.log`), pruned after 30 days by default.
-- **Clipboard auto-expiry**: clipboard history entries expire after 24h by default (`ClipboardHistory`).
-- **Revocation**: revoked tokens are rejected at the handshake and persisted; the phone PWA can revoke the current pairing from its Privacy tab.
-- **Clipboard history UI**: the phone PWA's Privacy tab lists recent clipboard entries (auto-expiring) fetched from the daemon.
-- **Local-only data**: certs, tokens, history, allowlist, audit log all live under the data dir.
+```sh
+npm test        # vitest (core + desktop + PWA)
+npm run ci      # typecheck + tests + build
+```
 
 ## Plugin wrapping (handshake-core)
 
-handshake-core is framework-agnostic. To embed Handshake in your own host (desktop app, CLI, browser extension):
+handshake-core is framework-agnostic. Import it into any host (desktop app, CLI, browser extension) and register the clipboard/command/transfer handlers:
 
 ```ts
 import {
@@ -75,25 +74,26 @@ import {
   TransferSender, TransferReceiver, ClipboardHistory, RevocationList
 } from 'handshake-core';
 
-// 1. Start the TLS server (host must be local — enforced)
 const server = await startHandshakeServer({
   certDir: './certs',
   port: 47822,
-  expectedToken: token.token,        // optional: only accept this token
+  expectedToken: token.token,
   isRevoked: (t) => revocationList.isRevoked(t),
   onConnection: (ws, token) => { /* wire handlers */ }
 });
-
-// 2. Register handlers on the connection
-//    - clipboard: ClipboardSync with a ClipboardSource (implement read/write)
-//    - commands:  CommandRunner with an allowlist + ExecFn
-//    - transfer:  TransferSender / TransferReceiver for chunked files
-
-// 3. Client side (phone or another host)
-const ws = await connectHandshakeClient({ url: 'wss://<host>:47822/ws', token, caCert });
 ```
 
-Key exports: `startHandshakeServer`, `connectHandshakeClient`, `createSessionToken`/`isTokenValid`, `ClipboardSync`/`ClipboardSource`, `CommandRunner`/`CommandSpec`/`loadAllowlist`, `TransferSender`/`TransferReceiver`/`createTransferMeta`, `ClipboardHistory`, `RevocationList`, `assertLocalHost`, `ensureCerts`, discovery helpers (`encodeDiscovery`, `createPairingRequest`, `verifyPairingResponse`).
+Key exports: `startHandshakeServer`, `connectHandshakeClient`, `createSessionToken`/`isTokenValid`, `ClipboardSync`/`ClipboardSource`, `CommandRunner`/`CommandSpec`/`loadAllowlist`, `TransferSender`/`TransferReceiver`/`createTransferMeta`, `ClipboardHistory`, `RevocationList`, `assertLocalHost`, `ensureCerts`, discovery helpers.
+
+## Privacy guarantees
+
+- **No cloud**: the server refuses to bind to non-local hosts; all traffic stays on the LAN.
+- **No accounts / telemetry**: nothing leaves the device.
+- **TLS everywhere**: self-signed CA generated locally; clients pin the CA cert.
+- **Allowlist + audit**: commands only run if present in `<data-dir>/allowlist.json`; every execution is appended to `<data-dir>/audit.log` (pruned after 30 days).
+- **Clipboard auto-expiry**: history entries expire after 24h by default.
+- **Revocation**: revoked tokens are rejected at the handshake and persisted; the phone PWA can revoke the current pairing from its Privacy tab.
+- **Local-only data**: certs, tokens, history, allowlist, audit log all live under the data dir.
 
 ## Honest notes
 
@@ -102,4 +102,4 @@ Key exports: `startHandshakeServer`, `connectHandshakeClient`, `createSessionTok
 
 ## Status
 
-Steps 1-15 complete (scaffold, discovery/pairing, TLS, clipboard sync, file transfer, command runner, phone PWA, desktop daemon, privacy controls, e2e LAN test). Step 11 (this README) complete.
+Steps 1-15 complete: scaffold, discovery/pairing, TLS, clipboard sync, file transfer, command runner, phone PWA, desktop daemon, privacy controls, e2e LAN test.

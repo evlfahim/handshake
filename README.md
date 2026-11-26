@@ -19,4 +19,4 @@ npm run build     # build all workspaces
 
 ## Status
 
-Step 1 (scaffold) complete. Discovery, TLS transport, clipboard sync, transfer, command runner, PWA and tray shell land in later steps.
+Step 3 (TLS) complete: handshake-core generates a self-signed CA + server cert on first run (stored under a cert dir, mode 0600) and serves a TLS WebSocket endpoint at /ws. Clients connect with a session token (issued via pairing) and the CA cert; invalid/expired tokens are rejected at the handshake. Verified by a localhost connection test in packages/handshake-core/test/tls.test.ts.

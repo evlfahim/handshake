@@ -30,7 +30,7 @@ Core logic lives in a framework-agnostic 'handshake-core' package (discovery, sy
 ## Steps
 - [x] 1. Scaffold TypeScript monorepo (handshake-core, desktop daemon, phone PWA) with Vitest and a CI test command
 - [x] 2. Implement LAN discovery (UDP broadcast + mDNS) and a pairing handshake that issues a short-lived session token
-- [ ] 3. Generate self-signed CA/certs on first run and wire TLS WebSocket transport; verify with a localhost connection test
+- [x] 3. Generate self-signed CA/certs on first run and wire TLS WebSocket transport; verify with a localhost connection test
 - [ ] 4. Build clipboard sync: watch local clipboard, broadcast to paired phone, apply remote clipboard with conflict resolution; test with a headless clipboard mock
 - [ ] 5. Build file transfer: chunked upload/download with progress and resume; test with a sample file over LAN
 - [ ] 6. Build quick-command runner: allowlist config, phone-triggered execution with confirmation and audit log; test with a safe allowlisted command

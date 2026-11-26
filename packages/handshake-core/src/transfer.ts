@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 
 export const TRANSFER_MAGIC = 'HANDSHAKE-TRANSFER';
 
@@ -154,4 +154,24 @@ export function buildResumeMessage(receiver: TransferReceiver): TransferChunkMes
     transferId: receiver.meta.transferId,
     received: receiver.receivedIndices
   };
+}
+
+/** Sanitize a remote-supplied file name to a safe basename (no path components). */
+export function sanitizeFileName(name: string): string {
+  if (typeof name !== 'string' || name.length === 0) throw new Error('invalid file name');
+  const base = name.replace(/\\/g, '/').split('/').pop() ?? '';
+  const cleaned = base.replace(/[\0-\x1f<>:"|?*]/g, '_').trim();
+  if (!cleaned || cleaned === '.' || cleaned === '..') throw new Error('invalid file name');
+  return cleaned;
+}
+
+/** Resolve a remote-supplied file name inside transferDir; throws on traversal. */
+export function resolveTransferPath(transferDir: string, fileName: string): string {
+  const safe = sanitizeFileName(fileName);
+  const dir = resolve(transferDir);
+  const resolved = resolve(dir, safe);
+  if (resolved !== join(dir, safe) || !resolved.startsWith(dir + sep)) {
+    throw new Error('file name escapes transfer directory');
+  }
+  return resolved;
 }

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
   TransferSender, TransferReceiver, encodeTransferMessage, decodeTransferMessage,
-  buildResumeMessage, chunkSize, sha256Hex
+  buildResumeMessage, chunkSize, sha256Hex, sanitizeFileName, resolveTransferPath
 } from '../src/transfer.js';
 import { startHandshakeServer } from '../src/server.js';
 import { connectHandshakeClient } from '../src/client.js';
@@ -138,5 +138,23 @@ describe('file transfer over localhost TLS WebSocket', () => {
     } finally {
       await srv.close();
     }
+  });
+});
+
+describe('path sanitization', () => {
+  it('sanitizes traversal file names to basename', () => {
+    expect(sanitizeFileName('../../etc/passwd')).toBe('passwd');
+    expect(sanitizeFileName('..\\..\\win.ini')).toBe('win.ini');
+    expect(sanitizeFileName('a/b/c.txt')).toBe('c.txt');
+  });
+  it('rejects empty/dot names', () => {
+    expect(() => sanitizeFileName('')).toThrow();
+    expect(() => sanitizeFileName('..')).toThrow();
+    expect(() => sanitizeFileName('.')).toThrow();
+  });
+  it('resolveTransferPath confines to transferDir', () => {
+    const dir = '/tmp/hs-test-dir';
+    expect(resolveTransferPath(dir, '../../pwned.txt')).toBe(join(dir, 'pwned.txt'));
+    expect(() => resolveTransferPath(dir, '..')).toThrow();
   });
 });

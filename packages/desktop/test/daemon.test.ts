@@ -90,3 +90,39 @@ describe('desktop daemon', () => {
     ws.close();
   });
 });
+
+describe('path traversal regression', () => {
+  let dir: string;
+  let daemon: Daemon;
+
+  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'handshake-trav-')); });
+  afterEach(async () => { if (daemon) await daemon.close(); await rm(dir, { recursive: true, force: true }); });
+
+  it('rejects upload with ../ fileName and writes nothing outside transferDir', async () => {
+    daemon = await startDaemon({ dataDir: dir, port: 0, onLog: () => {} });
+    const ws = await connectHandshakeClient({ url: `wss://127.0.0.1:${daemon.port}/ws`, token: daemon.token, caCert: daemon.certs.caCert });
+    const data = Buffer.from('pwned');
+    const meta = { transferId: 't-trav', fileName: '../../pwned.txt', size: data.length, chunkBytes: 64*1024, totalChunks: 1, sha256: sha256Hex(data), direction: 'upload' as const, createdAt: Date.now() };
+    ws.send(encodeTransferMessage({ magic: 'HANDSHAKE-TRANSFER', type: 'offer', transferId: 't-trav', meta }));
+    ws.send(encodeTransferMessage({ magic: 'HANDSHAKE-TRANSFER', type: 'chunk', transferId: 't-trav', index: 0, dataBase64: data.toString('base64') }));
+    await new Promise(r => setTimeout(r, 500));
+    const { existsSync } = await import('node:fs');
+    expect(existsSync(join(dir, '..', 'pwned.txt'))).toBe(false);
+    // normalized to basename inside transferDir
+    await new Promise(r => setTimeout(r, 500));
+    expect(existsSync(join(dir, 'transfers', 'pwned.txt'))).toBe(true);
+    ws.close();
+  });
+
+  it('rejects download request for ../../etc/hostname', async () => {
+    daemon = await startDaemon({ dataDir: dir, port: 0, onLog: () => {} });
+    const ws = await connectHandshakeClient({ url: `wss://127.0.0.1:${daemon.port}/ws`, token: daemon.token, caCert: daemon.certs.caCert });
+    const meta = { transferId: 't-dl', fileName: '../../../etc/hostname', size: 1, chunkBytes: 64*1024, totalChunks: 1, sha256: 'x', direction: 'download' as const, createdAt: Date.now() };
+    let gotOffer = false;
+    ws.on('message', (raw) => { const m = decodeTransferMessage(raw.toString()); if (m?.type === 'offer') gotOffer = true; });
+    ws.send(encodeTransferMessage({ magic: 'HANDSHAKE-TRANSFER', type: 'offer', transferId: 't-dl', meta }));
+    await new Promise(r => setTimeout(r, 500));
+    expect(gotOffer).toBe(false);
+    ws.close();
+  });
+});

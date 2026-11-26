@@ -10,6 +10,7 @@ import {
   encodeTransferMessage,
   TransferSender,
   TransferReceiver,
+  resolveTransferPath,
   buildResumeMessage,
   createSessionToken,
   ClipboardHistory,
@@ -155,13 +156,17 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
       if (meta.direction === 'upload') {
         // phone → laptop: receive chunks
         const receiver = new TransferReceiver(meta);
-        const filePath = join(transferDir, meta.fileName);
+        let filePath: string;
+        try { filePath = resolveTransferPath(transferDir, meta.fileName); }
+        catch (err) { log(`rejected unsafe file name: ${err}`); return; }
         transfers.set(meta.transferId, { receiver, sender: null, direction: 'upload', filePath });
         log(`incoming file: ${meta.fileName} (${meta.size} bytes)`);
         if (ws.readyState === ws.OPEN) ws.send(encodeTransferMessage({ magic: 'HANDSHAKE-TRANSFER', type: 'resume', transferId: meta.transferId, received: [] }));
       } else {
         // laptop → phone: send chunks
-        const filePath = join(transferDir, meta.fileName);
+        let filePath: string;
+        try { filePath = resolveTransferPath(transferDir, meta.fileName); }
+        catch (err) { log(`rejected unsafe file name: ${err}`); return; }
         try {
           const sender = await TransferSender.fromFile(filePath, 'download');
           transfers.set(meta.transferId, { receiver: null, sender, direction: 'download', filePath });

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { HANDSHAKE_VERSION, PROTOCOL_VERSION } from 'handshake-core';
 import { startDaemon } from './daemon.js';
-import { homedir } from 'node:os';
+import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 
@@ -30,11 +30,13 @@ async function main() {
   });
 
   const caCert = await readFile(join(dataDir, 'certs', 'ca.pem'), 'utf8');
-  console.log(`listening on 0.0.0.0:${daemon.port}`);
+  const lanIp = Object.values(networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal)?.address;
+  const displayHost = host === '0.0.0.0' || host === '::' ? (lanIp ?? '127.0.0.1') : host;
+  console.log(`listening on ${host}:${daemon.port}`);
   console.log(`CA cert (install on phone): ${join(dataDir, 'certs', 'ca.pem')}`);
   console.log(`session token: ${daemon.token.token}`);
   console.log(`issuedAt: ${daemon.token.issuedAt}  expiresAt: ${daemon.token.expiresAt}`);
-  console.log(`pairing URL: wss://<host>:${daemon.port}/ws?token=${daemon.token.token}&issuedAt=${daemon.token.issuedAt}&expiresAt=${daemon.token.expiresAt}`);
+  console.log(`pairing URL: wss://${displayHost}:${daemon.port}/ws?token=${daemon.token.token}&issuedAt=${daemon.token.issuedAt}&expiresAt=${daemon.token.expiresAt}`);
   console.log('Press Ctrl+C to stop.');
 
   if (once) {

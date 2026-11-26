@@ -41,5 +41,5 @@ Core logic lives in a framework-agnostic 'handshake-core' package (discovery, sy
 - [x] 11. Write README with run instructions, pairing flow, privacy guarantees, and plugin-wrapping guide (import handshake-core, register handlers)
 - [x] 12. Sanitize file paths in transfer (reject/normalize meta.fileName and download paths, confine to transferDir) and add regression tests for ../ traversal
 - [x] 13. Fix phone PWA serving: serve dist/ correctly or fix index.html asset paths so the app loads
-- [ ] 14. Print actual LAN host/IP in the pairing URL and fix the --host log line
+- [x] 14. Print actual LAN host/IP in the pairing URL and fix the --host log line
 - [ ] 15. Add QR pairing and clipboard-history/revocation UI (or drop those claims from the plan/README)

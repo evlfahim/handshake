@@ -32,7 +32,7 @@ Core logic lives in a framework-agnostic 'handshake-core' package (discovery, sy
 - [x] 2. Implement LAN discovery (UDP broadcast + mDNS) and a pairing handshake that issues a short-lived session token
 - [x] 3. Generate self-signed CA/certs on first run and wire TLS WebSocket transport; verify with a localhost connection test
 - [x] 4. Build clipboard sync: watch local clipboard, broadcast to paired phone, apply remote clipboard with conflict resolution; test with a headless clipboard mock
-- [ ] 5. Build file transfer: chunked upload/download with progress and resume; test with a sample file over LAN
+- [x] 5. Build file transfer: chunked upload/download with progress and resume; test with a sample file over LAN
 - [ ] 6. Build quick-command runner: allowlist config, phone-triggered execution with confirmation and audit log; test with a safe allowlisted command
 - [ ] 7. Build phone PWA client: pairing screen, clipboard view/paste, file send/receive, command triggers
 - [ ] 8. Build desktop tray/daemon shell wrapping handshake-core; verify idle memory stays under ~10MB
